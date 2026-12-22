@@ -36,6 +36,7 @@ import (
 
 type recordingRuntime struct {
 	calls  int
+	closes int
 	client *onepassword.Client
 	err    error
 }
@@ -43,6 +44,11 @@ type recordingRuntime struct {
 func (r *recordingRuntime) NewClient(context.Context, ...onepassword.ClientOption) (*onepassword.Client, error) {
 	r.calls++
 	return r.client, r.err
+}
+
+func (r *recordingRuntime) Close(context.Context) error {
+	r.closes++
+	return nil
 }
 
 func TestProviderRuntimeRouting(t *testing.T) {
@@ -100,11 +106,11 @@ func TestSDKRuntimePrepare(t *testing.T) {
 	require.NoError(t, disabled.prepare(t.Context()))
 	require.Nil(t, disabled.owner)
 	// Invalid options are checked without loading/authenticating the legacy core.
-	_, err := disabled.newClient(t.Context(), func(*onepassword.Client) error { return errors.New("legacy option") })
+	_, _, err := disabled.newClient(t.Context(), func(*onepassword.Client) error { return errors.New("legacy option") })
 	require.ErrorContains(t, err, "legacy option")
 	directory := filepath.Join(t.TempDir(), "cache")
 	state := &sdkRuntime{directory: directory}
-	_, err = state.newClient(t.Context())
+	_, _, err = state.newClient(t.Context())
 	require.ErrorContains(t, err, "not prepared")
 	require.Error(t, state.prepare(t.Context()))
 	require.Nil(t, state.owner)
@@ -117,6 +123,6 @@ func TestSDKRuntimePrepare(t *testing.T) {
 	require.Same(t, owner, state.owner)
 	// Test owns this state; production intentionally keeps its owner until exit.
 	require.NoError(t, owner.(*onepassword.Runtime).Close(context.Background()))
-	_, err = state.newClient(t.Context())
+	_, _, err = state.newClient(t.Context())
 	require.ErrorIs(t, err, onepassword.ErrRuntimeClosed)
 }

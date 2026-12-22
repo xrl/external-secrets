@@ -72,16 +72,19 @@ type SecretsClient struct {
 }
 
 // NewClient will create a new client.
-func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube client.Client, namespace string) (esv1.SecretsClient, error) {
+func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube client.Client, namespace string) (_ esv1.SecretsClient, err error) {
 	key := cache.Key{
 		Name:      store.GetObjectMeta().Name,
 		Namespace: namespace,
 		Kind:      store.GetTypeMeta().Kind,
 	}
 
-	if cachedClient, ok := p.clientCache.Get(store.GetObjectMeta().ResourceVersion, key); ok {
+	// A client dies with its core, so the core's generation is part of the version.
+	generation := p.runtime.currentGeneration()
+	if cachedClient, ok := p.clientCache.Get(cacheVersion(store, generation), key); ok {
 		return cachedClient, nil
 	}
+	defer func() { p.runtime.replaceIfBroken(ctx, generation, err) }()
 
 	config := store.GetSpec().Provider.OnePasswordSDK
 	serviceAccountToken, err := resolvers.SecretKeyRef(
@@ -102,7 +105,7 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 		}
 	}
 
-	c, err := p.runtime.newClient(
+	c, generation, err := p.runtime.newClient(
 		ctx,
 		onepassword.WithServiceAccountToken(serviceAccountToken),
 		onepassword.WithIntegrationInfo(config.IntegrationInfo.Name, config.IntegrationInfo.Version),
@@ -145,9 +148,14 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 		sc.cache = expirable.NewLRU[string, []byte](maxSize, nil, ttl)
 	}
 
-	p.clientCache.Add(store.GetObjectMeta().ResourceVersion, key, sc)
+	recovering := &recoveringClient{SecretsClient: sc, runtime: p.runtime, generation: generation}
+	p.clientCache.Add(cacheVersion(store, generation), key, recovering)
 
-	return sc, nil
+	return recovering, nil
+}
+
+func cacheVersion(store esv1.GenericStore, generation int) string {
+	return fmt.Sprintf("%s/%d", store.GetObjectMeta().ResourceVersion, generation)
 }
 
 // ValidateStore validates the 1Password SDK SecretStore resource configuration.
