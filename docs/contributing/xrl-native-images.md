@@ -67,7 +67,10 @@ Missing, incompatible or corrupt entries abort startup, with no compilation or
 read-write fallback. Both store validation and normal client creation use the
 same owner; per-store client and secret caches are unchanged. The shared owner
 is deliberately not closed on manager shutdown: a shutdown timeout need not mean
-all reconcilers have stopped. Process exit reclaims it. Failed preparation and
+all reconcilers have stopped. Process exit reclaims it. The one exception is a core
+that trapped (`wasm error:`): it never recovers and every store shares it, so the
+provider opens a new require-hit runtime, drops the cached clients and closes the
+broken one. Clients that had signed in are dropped at most once per 30 minutes. Failed preparation and
 standalone CLI owners are closed in SDK ownership order.
 
 `external-secrets onepassword-sdk-cache prepare --cache-dir DIRECTORY` populates
